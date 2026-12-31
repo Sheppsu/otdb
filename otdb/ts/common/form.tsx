@@ -401,7 +401,8 @@ export class TextDropdown<T = null> extends TextInput {
     protected dropdown: HTMLDivElement;
     protected inputContainer: HTMLDivElement;
     protected multiAnswer: boolean;
-    protected activeItem: number | null = null;
+    protected activeItem: TextDropdownItem<T> | null = null;
+    private activeByMouse = false;
     protected _items: TextDropdownItem<T>[];
 
     public get items(): TextDropdownItem<T>[] {
@@ -444,29 +445,33 @@ export class TextDropdown<T = null> extends TextInput {
         }
 
         this.input.addEventListener("focus", () => this.dropdown.classList.remove("hidden"));
-        this.input.addEventListener("blur", () => this.dropdown.classList.add("hidden"));
+        this.input.addEventListener("blur", () => {
+            this.setActiveItem(null);
+            this.dropdown.classList.add("hidden");
+        });
         this.input.addEventListener("keydown", (evt: KeyboardEvent) => this.handleKeydown(evt));
     }
 
     protected override onInputChange(evt: InputEvent | null) {
+        this.setActiveItem(null);
         for (const item of this.items)
             item.onInputChange(this.input.value);
 
         super.onInputChange(evt);
     }
 
-    private getPickableItems(): TextDropdownItem<T>[] {
-        return this.items.filter((item) => !item.picked);
-    }
-
     private handleKeydown(evt: KeyboardEvent) {
-        if (evt.code === "ArrowDown") {
-            this.setActiveItem((this.activeItem ?? -1) + 1);
-        } else if (evt.code === "ArrowUp") {
-            this.setActiveItem((this.activeItem ?? 1) - 1);
+        if (evt.code === "ArrowDown" || evt.code === "ArrowUp") {
+            const items = this.items.filter(item => !item.picked && !item.elm.classList.contains("hidden"));
+            if (items.length > 0) {
+                const step = evt.code === "ArrowDown" ? 1 : -1;
+                const index = this.activeItem === null ? -1 : items.indexOf(this.activeItem);
+                const item = items[clamp(index + step, 0, items.length - 1)];
+                this.setActiveItem(item);
+                this.dropdown.scrollTop = item.getYScrollTo(this.dropdown);
+            }
         } else if (evt.code === "Enter") {
-            if (this.activeItem !== null)
-                this.getPickableItems()[this.activeItem].pick();
+            this.activeItem?.pick();
         } else {
             return;
         }
@@ -474,22 +479,14 @@ export class TextDropdown<T = null> extends TextInput {
         evt.preventDefault();
     }
 
-    private setActiveItem(i: number) {
-        const items = this.getPickableItems();
-
-        if (items.length === 0) {
-            this.activeItem = null;
+    private setActiveItem(item: TextDropdownItem<T> | null, byMouse = false) {
+        this.activeByMouse = byMouse;
+        if (this.activeItem === item)
             return;
-        }
 
-        if (this.activeItem !== null)
-            items[this.activeItem].removeActive();
-
-        this.activeItem = clamp(i, 0, items.length-1);
-        items[this.activeItem].setActive();
-        this.dropdown.scroll({
-            top: items[this.activeItem].getYScrollTo(this.dropdown)
-        });
+        this.activeItem?.removeActive();
+        this.activeItem = item;
+        item?.setActive();
     }
 
     protected isEmpty(): boolean {
@@ -535,11 +532,12 @@ export class TextDropdown<T = null> extends TextInput {
         this.dropdown.append(item.elm);
         this.items.push(item);
 
-        item.elm.addEventListener("mouseover", () => {
-            item.setActive();
-            this.activeItem = this.items.indexOf(item);
+        // Scrolling under a stationary pointer can fire mouseover and mouseleave.
+        item.elm.addEventListener("mousemove", () => this.setActiveItem(item, true));
+        item.elm.addEventListener("mouseleave", () => {
+            if (this.activeByMouse && this.activeItem === item)
+                this.setActiveItem(null);
         });
-        item.elm.addEventListener("mouseleave", () => item.removeActive());
 
         return item;
     }
@@ -564,11 +562,11 @@ export class TextDropdown<T = null> extends TextInput {
      * Clear all items in the dropdown
      */
     public clearItems() {
+        this.setActiveItem(null);
         for (const item of this.items)
             item.onRemoved();
 
         this.items = [];
-        this.activeItem = null;
     }
 
     /**
@@ -612,7 +610,7 @@ export class TextDropdownItem<T = null> {
                 this.elm.classList.add("hidden");
                 this.pickedElm = this.createPickedElm();
             } else {
-                this.elm.classList.remove("hidden");
+                this.elm.classList.toggle("hidden", !this.valid);
                 this.pickedElm.remove();
             }
         }
@@ -725,7 +723,14 @@ export class TextDropdownItem<T = null> {
     }
 
     public getYScrollTo(dropdown: HTMLElement): number {
-        return this.elm.getBoundingClientRect().y - dropdown.getBoundingClientRect().y;
+        const row = this.elm.getBoundingClientRect();
+        const top = dropdown.getBoundingClientRect().top + dropdown.clientTop;
+        const bottom = top + dropdown.clientHeight;
+        if (row.top < top)
+            return dropdown.scrollTop + row.top - top;
+        if (row.bottom > bottom)
+            return dropdown.scrollTop + row.bottom - bottom;
+        return dropdown.scrollTop;
     }
 }
 
