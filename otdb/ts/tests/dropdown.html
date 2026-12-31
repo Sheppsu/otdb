@@ -1,0 +1,52 @@
+<!doctype html>
+<!-- From otdb/ts after npm ci, run the command below and open this file in a browser.
+     npx esbuild common/form.tsx --bundle --global-name=forms --outfile=../static/js/form-test.js -->
+<meta charset="utf-8">
+<title>Dropdown keyboard regression test</title>
+<link rel="stylesheet" href="../../static/css/database/forms.css">
+<script src="../../static/js/form-test.js"></script>
+<form-input id="choices" type="text-dropdown" multi></form-input>
+<form-input id="submit" type="button"></form-input>
+<output>Running…</output>
+<script>
+    const dropdown = new forms.InputManager().get("choices");
+    const menu = document.querySelector(".dropdown");
+    const input = document.querySelector("input");
+    const key = code => input.dispatchEvent(new KeyboardEvent("keydown", { code, cancelable: true }));
+    function check(ok, message) {
+        if (!ok) {
+            document.querySelector("output").textContent = message;
+            throw new Error(message);
+        }
+    }
+
+    for (let i = 0; i < 30; i++) dropdown.createItem("Item " + i);
+    dropdown.focus();
+    for (let i = 0; i < 30; i++) {
+        key("ArrowDown");
+        const active = menu.querySelector(".active");
+        check(active?.textContent === "Item " + i, "Wrong item at " + i);
+        const row = active.getBoundingClientRect();
+        const box = menu.getBoundingClientRect();
+        check(row.top >= box.top - 1 && row.bottom <= box.bottom + 1, "Item out of view at " + i);
+    }
+    const last = menu.querySelector(".active");
+    last.dispatchEvent(new MouseEvent("mouseleave"));
+    check(last.classList.contains("active"), "Mouse leave cleared keyboard navigation");
+
+    dropdown.setValue("Item 2");
+    key("Enter");
+    check(!menu.querySelector(".active") && !dropdown.getValues().length, "Stale selection");
+    key("ArrowDown");
+    key("Enter");
+    key("Enter");
+    check(dropdown.getValues().join() === "Item 2", "Picked a hidden or extra item");
+
+    dropdown.setValue("Item 17");
+    dropdown.getItem("Item 2").unpick();
+    key("ArrowDown");
+    key("Enter");
+    check(dropdown.getValues().join() === "Item 17", "Unpicked item ignored the filter");
+    dropdown.blur();
+    document.querySelector("output").textContent = "Passed";
+</script>
